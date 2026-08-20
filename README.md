@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  MCP server for the <a href="https://developer.apple.com/documentation/apple_search_ads">Apple Search Ads API v5</a>.<br>
+  MCP server for the <a href="https://developer.apple.com/documentation/apple_search_ads">Apple Search Ads API v5</a> and <a href="https://developer.apple.com/documentation/apple-ads-platform-api">Apple Ads Platform API v1</a>.<br>
   Connect it to any MCP-compatible AI client and manage your campaigns, keywords, budgets, and reporting through natural language.
 </p>
 
@@ -30,7 +30,7 @@
 > *"Pause the brand campaign and increase the budget on discovery to $500."*
 > *"What search terms are triggering my ads? Add the best ones as exact-match keywords."*
 
-Supports 59 tools, 3 resources, and 6 prompts — campaigns, ad groups, keywords, creatives, budgets, search terms, geo targeting, impression share, and performance reports.
+Supports 59 v5 tools plus 76 Platform API tools when Platform credentials are configured, along with 3 resources and 6 prompts.
 
 ### Features at a glance
 
@@ -260,6 +260,29 @@ Set these environment variables:
 
 </details>
 
+### Platform API v1
+
+Platform API tools run as an additive provider alongside the existing v5 tools. v5 remains available with the `ASA_*` variables above; Platform tools are registered when all required `PLATFORM_*` credentials are present. Apple’s Platform API uses ad-account scoping and is the migration path ahead of the v5 sunset.
+
+Set these separate environment variables:
+
+| Variable | Description |
+|---|---|
+| `PLATFORM_CLIENT_ID` | Client ID from Apple Ads Account Settings -> API |
+| `PLATFORM_TEAM_ID` | Apple developer team ID |
+| `PLATFORM_KEY_ID` | Key ID for the uploaded Platform API public key |
+| `PLATFORM_PRIVATE_KEY_PATH` | Path to the PKCS#8 private key |
+| `PLATFORM_PRIVATE_KEY` | Optional inline PKCS#8 PEM, using `\n` for line breaks |
+| `PLATFORM_AD_ACCOUNT_ID` | Optional default ad account ID for `X-AP-Context` |
+
+Platform API tools include account management, campaigns, ad groups, keywords, negative keywords, geo targeting, ads, creatives, product pages, budget orders, reports, insights, recommendations, suggestions, app search and eligibility, Apple Maps resources, bulk keyword operations, and change history.
+
+See Apple’s official documentation for [Platform API](https://developer.apple.com/documentation/apple-ads-platform-api), [Bulk Operations](https://developer.apple.com/documentation/apple-ads-platform-api/bulk-operations-endpoints), and [Change History](https://developer.apple.com/documentation/apple-ads-platform-api/change-history-endpoints).
+
+Platform credentials are separate from v5 credentials. Never commit private keys or credential values to the repository.
+
+---
+
 <details>
 <summary><strong>Inline key (no file)</strong></summary>
 
@@ -290,7 +313,7 @@ Replace `ASA_PRIVATE_KEY_PATH` with `ASA_PRIVATE_KEY` and paste the PEM content 
 | **Impression Share** | 3 | Create, list, and retrieve custom impression share reports. |
 | **Optimization** | 4 | Campaign snapshots, budget utilization analysis, and Apple recommendation handling. |
 
-### All 59 tools
+### All 59 v5 tools
 
 | Category | Tools |
 |---|---|
@@ -306,6 +329,22 @@ Replace `ASA_PRIVATE_KEY_PATH` with `ASA_PRIVATE_KEY` and paste the PEM content 
 | **Geo Performance** | `get_geo_performance` |
 | **Impression Share** | `create_impression_share_report`, `get_impression_share_report_by_id`, `list_impression_share_reports` |
 | **Optimization** | `get_campaign_snapshot`, `get_budget_analysis`, `get_recommendations`, `dismiss_recommendation` |
+
+### Platform API tools
+
+Platform tools use the `platform_` prefix so they can coexist with v5 tools:
+
+| Category | Tools |
+|---|---|
+| **Accounts** | `platform_get_me`, `platform_get_org`, `platform_list_ad_accounts`, `platform_get_ad_account`, `platform_set_ad_account`, `platform_create_ad_account` |
+| **Campaigns / Ad Groups / Ads** | CRUD and query tools for campaigns, ad groups, and ads |
+| **Keywords** | Keyword and negative-keyword CRUD/query tools |
+| **Creatives / Apps / Geo** | Creative, product-page, app eligibility, and geolocation tools |
+| **Reports / Insights** | Campaign, ad group, ad, keyword, search-term reports and insight tools |
+| **Recommendations / Suggestions** | Recommendation handling and keyword/search-term/campaign suggestions |
+| **Apple Maps** | Brands, location groups, and locations |
+| **Bulk Operations** | `platform_bulk_create_keywords`, `platform_bulk_update_keywords`, `platform_bulk_create_negative_keywords`, `platform_bulk_update_negative_keywords` |
+| **Change History** | `platform_query_change_history`, `platform_get_change_history_detail` |
 
 ---
 
