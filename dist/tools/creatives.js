@@ -200,13 +200,13 @@ After creation, use create_ad to attach the creative to an ad group. Each ad gro
                 ? { countriesOrRegions: countriesOrRegions.join(",") }
                 : undefined;
             const resp = await client.get("/countries-or-regions", params);
-            const data = resp.data ?? resp;
+            const data = (resp.data ?? resp);
             const records = Array.isArray(data) ? data : data ? [data] : [];
             const text = records
                 .map((record) => {
-                const code = record.countryOrRegion ?? "unknown";
-                const locales = record.supportedLanguages ?? record.supportedLocales ?? [];
-                return `${code}: ${locales.map((locale) => locale.languageCode ?? locale.language).filter(Boolean).join(", ")}`;
+                const code = (record.countryOrRegion ?? "unknown");
+                const locales = (record.supportedLanguages ?? record.supportedLocales ?? []);
+                return `${code}: ${locales.map((l) => (l.languageCode ?? l.language)).filter(Boolean).join(", ")}`;
             })
                 .join("\n");
             return {
@@ -228,7 +228,7 @@ After creation, use create_ad to attach the creative to an ad group. Each ad gro
     }, async () => {
         try {
             const resp = await client.get("/creativeappmappings/devices");
-            const data = resp.data ?? resp;
+            const data = (resp.data ?? resp);
             const entries = Object.entries(data);
             return {
                 content: [

@@ -42,7 +42,7 @@ export interface PlatformResponse<T> {
 export interface QueryFilter {
   field: string;
   operator: string;
-  value: unknown;
+  value?: unknown;
   ignoreCase?: boolean;
 }
 

@@ -208,7 +208,7 @@ export interface CampaignCreate {
     name: string;
     adamId: number;
     countriesOrRegions: string[];
-    budgetAmount: Money;
+    budgetAmount?: Money;
     dailyBudgetAmount: Money;
     supplySources?: string[];
     adChannelType?: string;
