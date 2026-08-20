@@ -28,6 +28,7 @@ export interface PlatformCampaign {
   bidStrategy: PlatformBidStrategy;
   campaignTargeting: PlatformCampaignTargeting;
   dailyBudget?: PlatformMoney;
+  targetCpa?: PlatformMoney;
   sharedBudgets?: number[];
   creationTime?: string;
   modificationTime?: string;

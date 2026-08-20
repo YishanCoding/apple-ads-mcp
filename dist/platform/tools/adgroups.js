@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { handlePlatformError, formatMoney, buildPlatformQuery } from "../utils.js";
+import { assertKeywordBidAllowed } from "../write-safety.js";
 export function registerPlatformAdGroupTools(server, client) {
     // --- List / Query ---
     server.registerTool("platform_list_ad_groups", {
@@ -68,14 +69,14 @@ export function registerPlatformAdGroupTools(server, client) {
     // --- Create ---
     server.registerTool("platform_create_ad_group", {
         title: "Create Ad Group (Platform API)",
-        description: `Create a new ad group within a campaign. Configure targeting (device classes, age ranges, genders, geo) and bid settings. Defaults: status=ENABLED, defaultBidAmount required for manual strategies (omitted for MAX_CONVERSIONS).`,
+        description: `Create a new ad group within a campaign. Safe default: PAUSED. defaultBidAmount is allowed only for MANUAL_CPT Search Results campaigns.`,
         inputSchema: {
             campaignId: z.number().describe("Campaign ID"),
             name: z.string().describe("Ad group name"),
             defaultBidAmount: z.string().optional().describe("Default CPC bid (e.g. '1.00'); omit for MAX_CONVERSIONS campaigns"),
             currency: z.string().optional().describe("Currency (default USD)"),
             cpaGoalAmount: z.string().optional().describe("CPA goal (for MAX_CONVERSIONS campaigns)"),
-            status: z.enum(["ENABLED", "PAUSED"]).optional().describe("Initial status (default ENABLED)"),
+            status: z.enum(["ENABLED", "PAUSED"]).optional().describe("Initial status (safe default PAUSED)"),
             startDate: z.string().optional().describe("Start date (YYYY-MM-DD)"),
             endDate: z.string().optional().describe("End date (YYYY-MM-DD)"),
             deviceClasses: z.array(z.enum(["IPAD", "IPHONE"])).optional().describe("Targeted device classes"),
@@ -86,10 +87,16 @@ export function registerPlatformAdGroupTools(server, client) {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     }, async ({ campaignId, name, defaultBidAmount, currency, cpaGoalAmount, status, startDate, endDate, deviceClasses, ageRanges, genders, countriesOrRegions }) => {
         try {
+            const campaign = await client.get(`/campaigns/${campaignId}`);
+            if (defaultBidAmount !== undefined)
+                assertKeywordBidAllowed(campaign.result);
+            if (cpaGoalAmount !== undefined && campaign.result.bidStrategy?.bidStrategyType !== "MAX_CONVERSIONS") {
+                throw new Error("cpaGoal is only allowed for MAX_CONVERSIONS campaigns.");
+            }
             const body = {
                 campaignId,
                 name,
-                status: status ?? "ENABLED",
+                status: status ?? "PAUSED",
             };
             if (defaultBidAmount) {
                 body.defaultBidAmount = { amount: defaultBidAmount, currency: currency ?? "USD" };
@@ -142,6 +149,22 @@ export function registerPlatformAdGroupTools(server, client) {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     }, async ({ adGroupId, name, status, defaultBidAmount, currency, cpaGoalAmount, startDate, endDate, deviceClasses, ageRanges, genders, countriesOrRegions }) => {
         try {
+            let existing;
+            if (defaultBidAmount !== undefined || cpaGoalAmount !== undefined
+                || deviceClasses !== undefined || ageRanges !== undefined
+                || genders !== undefined || countriesOrRegions !== undefined) {
+                existing = await client.get(`/adgroups/${adGroupId}`);
+            }
+            if (defaultBidAmount !== undefined || cpaGoalAmount !== undefined) {
+                if (!existing)
+                    throw new Error("Ad group metadata unavailable; refusing bid write.");
+                const campaign = await client.get(`/campaigns/${existing.result.campaignId}`);
+                if (defaultBidAmount !== undefined)
+                    assertKeywordBidAllowed(campaign.result);
+                if (cpaGoalAmount !== undefined && campaign.result.bidStrategy?.bidStrategyType !== "MAX_CONVERSIONS") {
+                    throw new Error("cpaGoal is only allowed for MAX_CONVERSIONS campaigns.");
+                }
+            }
             const body = {};
             if (name)
                 body.name = name;
@@ -156,7 +179,8 @@ export function registerPlatformAdGroupTools(server, client) {
             if (endDate)
                 body.endTime = endDate;
             if (deviceClasses !== undefined || ageRanges !== undefined || genders !== undefined || countriesOrRegions !== undefined) {
-                const existing = await client.get(`/adgroups/${adGroupId}`);
+                if (!existing)
+                    throw new Error("Ad group metadata unavailable; refusing targeting write.");
                 const t = existing.result.targeting ?? {};
                 body.targeting = {
                     ...(deviceClasses !== undefined ? { deviceClasses } : t.deviceClasses ? { deviceClasses: t.deviceClasses } : {}),
@@ -192,6 +216,10 @@ export function registerPlatformAdGroupTools(server, client) {
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     }, async ({ adGroupId }) => {
         try {
+            const existing = await client.get(`/adgroups/${adGroupId}`);
+            if (existing.result.status !== "PAUSED") {
+                throw new Error("Ad group must be PAUSED before irreversible deletion.");
+            }
             await client.delete(`/adgroups/${adGroupId}`);
             return {
                 content: [{ type: "text", text: `Deleted ad group ${adGroupId}.` }],

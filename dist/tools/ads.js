@@ -57,20 +57,20 @@ export function registerAdTools(server, client) {
         title: "Create Ad",
         description: `Create a new ad within an ad group. Requires a creativeId — use list_creatives to find available creatives, or create_creative to make a new one from a product page.
 
-Each ad group can have multiple ads with different creatives. Apple will automatically optimize delivery toward the best-performing creative. Defaults: status=ENABLED.`,
+Each ad group can have multiple ads with different creatives. Apple will automatically optimize delivery toward the best-performing creative. Safe default: status=PAUSED.`,
         inputSchema: {
             campaignId: z.number().describe("The campaign ID"),
             adGroupId: z.number().describe("The ad group ID"),
             name: z.string().optional().describe("Ad name (auto-generated if omitted)"),
             creativeId: z.number().describe("Creative ID (use list_creatives to find)"),
-            status: z.enum(["ENABLED", "PAUSED"]).optional().describe("Initial status (default 'ENABLED')"),
+            status: z.enum(["ENABLED", "PAUSED"]).optional().describe("Initial status (safe default 'PAUSED')"),
         },
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     }, async ({ campaignId, adGroupId, name, creativeId, status }) => {
         try {
             const body = {
                 creativeId,
-                status: status ?? "ENABLED",
+                status: status ?? "PAUSED",
             };
             if (name)
                 body.name = name;
@@ -130,6 +130,10 @@ Each ad group can have multiple ads with different creatives. Apple will automat
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     }, async ({ campaignId, adGroupId, adId }) => {
         try {
+            const existing = await client.get(`/campaigns/${campaignId}/adgroups/${adGroupId}/ads/${adId}`);
+            if (existing.data.status !== "PAUSED") {
+                throw new Error("Ad must be PAUSED before irreversible deletion.");
+            }
             await client.delete(`/campaigns/${campaignId}/adgroups/${adGroupId}/ads/${adId}`);
             return {
                 content: [{ type: "text", text: `Deleted ad ${adId} from ad group ${adGroupId}.` }],

@@ -3,6 +3,7 @@ import { buildSelector } from "../utils/selectors.js";
 import { formatCampaignSummary, formatMetrics } from "../utils/formatters.js";
 import { handleToolError } from "../utils/error-handler.js";
 import { validateDate } from "../utils/validators.js";
+import { assertMaxConversionsMutationAllowed } from "../platform/write-safety.js";
 export function registerCampaignTools(server, client) {
     server.registerTool("list_campaigns", {
         title: "List / Find Campaigns",
@@ -75,7 +76,7 @@ export function registerCampaignTools(server, client) {
         title: "Create Campaign",
         description: `Create a new Apple Search Ads campaign. After creation, you MUST create at least one ad group (create_ad_group) and add keywords (add_targeting_keywords) before the campaign can serve ads.
 
-Defaults applied: status=ENABLED, currency=USD, supplySource=APPSTORE_SEARCH_RESULTS. adChannelType and billingEvent are auto-set based on supply source (SEARCH/TAPS for search results, DISPLAY/IMPRESSIONS for search tab).
+Defaults applied: status=PAUSED, currency=USD, supplySource=APPSTORE_SEARCH_RESULTS. adChannelType and billingEvent are auto-set based on supply source (SEARCH/TAPS for search results, DISPLAY/IMPRESSIONS for search tab).
 
 Side effects: Campaign starts spending immediately if status=ENABLED and budget > 0. Use status=PAUSED to set up everything before going live.`,
         inputSchema: {
@@ -86,7 +87,7 @@ Side effects: Campaign starts spending immediately if status=ENABLED and budget 
             countriesOrRegions: z.array(z.string()).describe("Country/region codes (e.g., ['US', 'GB']). Use the apple-ads://countries resource for valid codes"),
             currency: z.string().optional().describe("Currency code (default 'USD')"),
             supplySources: z.array(z.string()).optional().describe("Supply sources: 'APPSTORE_SEARCH_RESULTS' (default) or 'APPSTORE_SEARCH_TAB'"),
-            status: z.enum(["ENABLED", "PAUSED"]).optional().describe("Initial status (default 'ENABLED'). Use PAUSED to configure before launch"),
+            status: z.enum(["ENABLED", "PAUSED"]).optional().describe("Initial status (safe default 'PAUSED')"),
         },
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     }, async ({ name, adamId, budgetAmount, dailyBudgetAmount, countriesOrRegions, currency, supplySources, status }) => {
@@ -101,7 +102,7 @@ Side effects: Campaign starts spending immediately if status=ENABLED and budget 
                 countriesOrRegions,
                 supplySources: resolvedSources,
                 adChannelType: resolvedSources.includes("APPSTORE_SEARCH_TAB") ? "DISPLAY" : "SEARCH",
-                status: status ?? "ENABLED",
+                status: status ?? "PAUSED",
                 billingEvent: resolvedSources.includes("APPSTORE_SEARCH_TAB") ? "IMPRESSIONS" : "TAPS",
             };
             const resp = await client.post("/campaigns", body);
@@ -127,12 +128,14 @@ Important: changing countriesOrRegions will clear existing geo targeting (ad-gro
             status: z.enum(["ENABLED", "PAUSED"]).optional().describe("New status — PAUSED stops all delivery immediately"),
             budgetAmount: z.string().optional().describe("New total/lifetime budget (cannot be added after creation if not set initially)"),
             dailyBudgetAmount: z.string().optional().describe("New daily budget cap (e.g., '1.50')"),
+            targetCpaAmount: z.string().optional().describe("New target CPA for MAX_CONVERSIONS campaigns"),
             countriesOrRegions: z.array(z.string()).optional().describe("New country/region codes — WARNING: clears geo targeting"),
             currency: z.string().optional().describe("Currency code (default 'USD')"),
         },
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    }, async ({ campaignId, name, status, budgetAmount, dailyBudgetAmount, countriesOrRegions, currency }) => {
+    }, async ({ campaignId, name, status, budgetAmount, dailyBudgetAmount, targetCpaAmount, countriesOrRegions, currency }) => {
         try {
+            const existing = await client.get(`/campaigns/${campaignId}`);
             const cur = currency ?? "USD";
             const body = {};
             if (name)
@@ -143,11 +146,18 @@ Important: changing countriesOrRegions will clear existing geo targeting (ad-gro
                 body.budgetAmount = { amount: budgetAmount, currency: cur };
             if (dailyBudgetAmount)
                 body.dailyBudgetAmount = { amount: dailyBudgetAmount, currency: cur };
+            if (targetCpaAmount) {
+                body.targetCpa = {
+                    amount: targetCpaAmount,
+                    currency: currency ?? existing.data.targetCpa?.currency ?? "USD",
+                };
+            }
             if (countriesOrRegions)
                 body.countriesOrRegions = countriesOrRegions;
             if (Object.keys(body).length === 0) {
                 return { content: [{ type: "text", text: "No changes specified." }] };
             }
+            assertMaxConversionsMutationAllowed(existing.data, body);
             const clearGeo = !!countriesOrRegions;
             const resp = await client.put(`/campaigns/${campaignId}`, {
                 campaign: body,
@@ -173,6 +183,10 @@ Important: changing countriesOrRegions will clear existing geo targeting (ad-gro
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     }, async ({ campaignId }) => {
         try {
+            const existing = await client.get(`/campaigns/${campaignId}`);
+            if (existing.data.status !== "PAUSED") {
+                throw new Error("Campaign must be PAUSED before irreversible deletion.");
+            }
             await client.delete(`/campaigns/${campaignId}`);
             return {
                 content: [{ type: "text", text: `Deleted campaign ${campaignId}.` }],

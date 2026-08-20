@@ -3,6 +3,10 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { PlatformApiClient } from "../client.js";
 import type { PlatformCampaign, PlatformMoney } from "../types.js";
 import { handlePlatformError, formatMoney, buildPlatformQuery } from "../utils.js";
+import {
+  assertMaxConversionsMutationAllowed,
+  validateBidStrategyPair,
+} from "../write-safety.js";
 
 export function registerPlatformCampaignTools(server: McpServer, client: PlatformApiClient) {
   // --- List / Query ---
@@ -100,16 +104,22 @@ Use status=PAUSED to set everything up before going live.`,
         bidStrategyGoal: z.enum(["TAP", "IMPRESSION", "INSTALL"]).describe("Bid strategy goal (must pair with type)"),
         dailyBudgetAmount: z.string().optional().describe("Daily budget amount (e.g. '100.00')"),
         dailyBudgetCurrency: z.string().optional().describe("Currency (default USD)"),
+        targetCpaAmount: z.string().optional().describe("Required target CPA for MAX_CONVERSIONS"),
+        targetCpaCurrency: z.string().optional().describe("Target CPA currency (default USD)"),
         supplySource: z.enum(["APPSTORE", "MAPS"]).optional().describe("Default APPSTORE"),
         supplyPlacement: z.string().optional().describe("Placement (default APPSTORE_SEARCH_RESULTS)"),
         countriesOrRegions: z.array(z.string()).optional().describe("Country/region codes to target (e.g. ['US','GB'])"),
         sharedBudgetOrderIds: z.array(z.number()).optional().describe("Budget order IDs to share budget from (instead of dailyBudget)"),
-        status: z.enum(["ENABLED", "PAUSED"]).optional().describe("Initial status (default ENABLED)"),
+        status: z.enum(["ENABLED", "PAUSED"]).optional().describe("Initial status (safe default PAUSED)"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async ({ name, promotedObjectType, promotedObjectId, bidStrategyType, bidStrategyGoal, dailyBudgetAmount, dailyBudgetCurrency, supplySource, supplyPlacement, countriesOrRegions, sharedBudgetOrderIds, status }) => {
+    async ({ name, promotedObjectType, promotedObjectId, bidStrategyType, bidStrategyGoal, dailyBudgetAmount, dailyBudgetCurrency, targetCpaAmount, targetCpaCurrency, supplySource, supplyPlacement, countriesOrRegions, sharedBudgetOrderIds, status }) => {
       try {
+        validateBidStrategyPair(bidStrategyType, bidStrategyGoal);
+        if (bidStrategyType === "MAX_CONVERSIONS" && !targetCpaAmount) {
+          throw new Error("MAX_CONVERSIONS requires targetCpaAmount.");
+        }
         const body: Record<string, unknown> = {
           name,
           promotedObjectType,
@@ -120,7 +130,7 @@ Use status=PAUSED to set everything up before going live.`,
           },
           supplySource: supplySource ?? "APPSTORE",
           supplyPlacement: supplyPlacement ?? "APPSTORE_SEARCH_RESULTS",
-          status: status ?? "ENABLED",
+          status: status ?? "PAUSED",
         };
         if (dailyBudgetAmount) {
           const money: PlatformMoney = {
@@ -128,6 +138,12 @@ Use status=PAUSED to set everything up before going live.`,
             currency: dailyBudgetCurrency ?? "USD",
           };
           body.dailyBudget = money;
+        }
+        if (targetCpaAmount) {
+          body.targetCpa = {
+            amount: targetCpaAmount,
+            currency: targetCpaCurrency ?? dailyBudgetCurrency ?? "USD",
+          } as PlatformMoney;
         }
         if (countriesOrRegions?.length) {
           body.campaignTargeting = {
@@ -164,6 +180,8 @@ Use status=PAUSED to set everything up before going live.`,
         status: z.enum(["ENABLED", "PAUSED"]).optional().describe("New status"),
         dailyBudgetAmount: z.string().optional().describe("New daily budget amount"),
         dailyBudgetCurrency: z.string().optional().describe("Currency for the new daily budget"),
+        targetCpaAmount: z.string().optional().describe("New target CPA amount"),
+        targetCpaCurrency: z.string().optional().describe("Currency for target CPA"),
         countriesOrRegions: z.array(z.string()).optional().describe("Replace geo targeting included countries"),
         placements: z.array(z.string()).optional().describe("Replace targeting placements"),
         bidStrategyType: z.enum(["MANUAL_CPT", "MANUAL_CPM", "MAX_CONVERSIONS", "MAX_ENGAGEMENTS"]).optional().describe("New bid strategy type"),
@@ -172,8 +190,9 @@ Use status=PAUSED to set everything up before going live.`,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async ({ campaignId, name, status, dailyBudgetAmount, dailyBudgetCurrency, countriesOrRegions, placements, bidStrategyType, bidStrategyGoal, sharedBudgetOrderIds }) => {
+    async ({ campaignId, name, status, dailyBudgetAmount, dailyBudgetCurrency, targetCpaAmount, targetCpaCurrency, countriesOrRegions, placements, bidStrategyType, bidStrategyGoal, sharedBudgetOrderIds }) => {
       try {
+        const existing = await client.get<PlatformCampaign>(`/campaigns/${campaignId}`);
         const body: Record<string, unknown> = {};
         if (name) body.name = name;
         if (status) body.status = status;
@@ -183,8 +202,13 @@ Use status=PAUSED to set everything up before going live.`,
             currency: dailyBudgetCurrency ?? "USD",
           };
         }
+        if (targetCpaAmount) {
+          body.targetCpa = {
+            amount: targetCpaAmount,
+            currency: targetCpaCurrency ?? dailyBudgetCurrency ?? existing.result.targetCpa?.currency ?? "USD",
+          };
+        }
         if (countriesOrRegions || placements) {
-          const existing = await client.get<PlatformCampaign>(`/campaigns/${campaignId}`);
           const t = existing.result.campaignTargeting ?? {};
           body.campaignTargeting = {
             ...(countriesOrRegions ? { geoTargeting: { included: countriesOrRegions } } : t.geoTargeting ? { geoTargeting: t.geoTargeting } : {}),
@@ -192,9 +216,17 @@ Use status=PAUSED to set everything up before going live.`,
           };
         }
         if (bidStrategyType || bidStrategyGoal) {
+          const currentType = existing.result.bidStrategy?.bidStrategyType;
+          const currentGoal = existing.result.bidStrategy?.bidStrategyGoal;
+          const nextType = bidStrategyType ?? currentType;
+          const nextGoal = bidStrategyGoal ?? currentGoal;
+          if (!nextType || !nextGoal) {
+            throw new Error("Current bid strategy is incomplete; refusing partial strategy update.");
+          }
+          validateBidStrategyPair(nextType, nextGoal);
           body.bidStrategy = {
-            bidStrategyType: bidStrategyType ?? "MANUAL_CPT",
-            bidStrategyGoal: bidStrategyGoal ?? "TAP",
+            bidStrategyType: nextType,
+            bidStrategyGoal: nextGoal,
           };
         }
         if (sharedBudgetOrderIds) body.sharedBudgets = sharedBudgetOrderIds;
@@ -202,6 +234,8 @@ Use status=PAUSED to set everything up before going live.`,
         if (Object.keys(body).length === 0) {
           return { content: [{ type: "text", text: "No changes specified." }] };
         }
+
+        assertMaxConversionsMutationAllowed(existing.result, body);
 
         const resp = await client.put<PlatformCampaign>(`/campaigns/${campaignId}`, body);
         return {
@@ -229,6 +263,10 @@ Use status=PAUSED to set everything up before going live.`,
     },
     async ({ campaignId }) => {
       try {
+        const existing = await client.get<PlatformCampaign>(`/campaigns/${campaignId}`);
+        if (existing.result.status !== "PAUSED") {
+          throw new Error("Campaign must be PAUSED before irreversible deletion.");
+        }
         await client.delete<unknown>(`/campaigns/${campaignId}`);
         return {
           content: [{ type: "text", text: `Deleted campaign ${campaignId}.` }],

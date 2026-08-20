@@ -2,6 +2,24 @@ import { readFileSync } from "fs";
 import { resolve } from "path";
 import { loadState } from "../state.js";
 /**
+ * The experimental api.ads.apple.com/v1 contract is not present in Apple's
+ * public Campaign Management documentation. Keep it off unless a private
+ * contract has been independently verified with a read-only smoke test.
+ */
+export function platformApiExperimentalEnabled(env = process.env) {
+    return env.PLATFORM_API_EXPERIMENTAL_ENABLED === "true";
+}
+export function platformCredentialReadiness(env = process.env) {
+    const missing = ["PLATFORM_CLIENT_ID", "PLATFORM_TEAM_ID", "PLATFORM_KEY_ID"]
+        .filter((name) => !env[name]);
+    if (!env.PLATFORM_PRIVATE_KEY && !env.PLATFORM_PRIVATE_KEY_PATH) {
+        missing.push("PLATFORM_PRIVATE_KEY or PLATFORM_PRIVATE_KEY_PATH");
+    }
+    if (!env.PLATFORM_AD_ACCOUNT_ID)
+        missing.push("PLATFORM_AD_ACCOUNT_ID");
+    return { ready: missing.length === 0, missing };
+}
+/**
  * Load config for the Platform API v1.
  * Uses separate env vars from the v5 API — do not share credentials.
  *

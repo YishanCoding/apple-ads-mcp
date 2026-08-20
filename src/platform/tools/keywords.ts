@@ -1,8 +1,9 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { PlatformApiClient } from "../client.js";
-import type { PlatformKeyword, PlatformMoney, PlatformNegativeKeyword } from "../types.js";
+import type { PlatformAdGroup, PlatformCampaign, PlatformKeyword, PlatformMoney, PlatformNegativeKeyword } from "../types.js";
 import { handlePlatformError, formatMoney, buildPlatformQuery } from "../utils.js";
+import { assertKeywordBidAllowed } from "../write-safety.js";
 
 export function registerPlatformKeywordTools(server: McpServer, client: PlatformApiClient) {
   // --- List / Query ---
@@ -85,13 +86,13 @@ export function registerPlatformKeywordTools(server: McpServer, client: Platform
       title: "Add Keywords (Platform API)",
       description: `Add one or more targeting keywords to an ad group. Match types: EXACT (precise) or BROAD (synonyms/related). Provide a bid for manual-bid campaigns.
 
-⚠️ MAX_CONVERSIONS anchor ad groups: set bidAmount to "0" — the algorithm controls bidding and real bids are ignored/rejected.`,
+MAX_CONVERSIONS campaigns must omit bidAmount; any keyword bid fails closed.`,
       inputSchema: {
         adGroupId: z.number().describe("Ad group ID"),
         keywords: z.array(z.object({
           text: z.string().describe("Keyword text (e.g. 'photo editor')"),
           matchType: z.enum(["BROAD", "EXACT"]).describe("EXACT or BROAD"),
-          bidAmount: z.string().optional().describe("Max CPC bid (e.g. '1.00'; '0' for MAX_CONVERSIONS anchor groups)"),
+          bidAmount: z.string().optional().describe("Max CPC bid for MANUAL_CPT Search Results only; omit for MAX_CONVERSIONS"),
         })).describe("Keywords to add"),
         currency: z.string().optional().describe("Currency (default USD)"),
       },
@@ -99,6 +100,11 @@ export function registerPlatformKeywordTools(server: McpServer, client: Platform
     },
     async ({ adGroupId, keywords, currency }) => {
       try {
+        if (keywords.some((keyword) => keyword.bidAmount !== undefined)) {
+          const adGroup = await client.get<PlatformAdGroup>(`/adgroups/${adGroupId}`);
+          const campaign = await client.get<PlatformCampaign>(`/campaigns/${adGroup.result.campaignId}`);
+          assertKeywordBidAllowed(campaign.result);
+        }
         const body = {
           adGroupId,
           keywords: keywords.map((k) => ({
@@ -137,6 +143,11 @@ export function registerPlatformKeywordTools(server: McpServer, client: Platform
     },
     async ({ keywordId, bidAmount, currency, status }) => {
       try {
+        if (bidAmount !== undefined) {
+          const keyword = await client.get<PlatformKeyword>(`/keywords/${keywordId}`);
+          const campaign = await client.get<PlatformCampaign>(`/campaigns/${keyword.result.campaignId}`);
+          assertKeywordBidAllowed(campaign.result);
+        }
         const body: Record<string, unknown> = {};
         if (bidAmount) body.bidAmount = { amount: bidAmount, currency: currency ?? "USD" } as PlatformMoney;
         if (status) body.status = status;
@@ -171,6 +182,10 @@ export function registerPlatformKeywordTools(server: McpServer, client: Platform
     },
     async ({ keywordId }) => {
       try {
+        const existing = await client.get<PlatformKeyword>(`/keywords/${keywordId}`);
+        if (existing.result.status !== "PAUSED") {
+          throw new Error("Keyword must be PAUSED before irreversible deletion.");
+        }
         await client.delete<unknown>(`/keywords/${keywordId}`);
         return {
           content: [{ type: "text", text: `Deleted keyword ${keywordId}.` }],

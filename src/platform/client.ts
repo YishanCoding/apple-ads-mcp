@@ -1,5 +1,6 @@
 import { getPlatformAccessToken } from "./auth.js";
 import type { PlatformConfig } from "./config.js";
+import { isMutatingRequest, PlatformWriteSafetyGate } from "./write-safety.js";
 
 const BASE_URL = "https://api.ads.apple.com/v1";
 const MAX_RETRIES = 3;
@@ -66,10 +67,24 @@ export interface QueryBody {
 export class PlatformApiClient {
   private adAccountId: string | undefined;
   private readonly config: PlatformConfig;
+  private readonly gate: PlatformWriteSafetyGate;
+  private readonly tokenProvider: (config: PlatformConfig) => Promise<string>;
+  private readonly fetchImpl: typeof fetch;
 
-  constructor(config: PlatformConfig) {
+  constructor(config: PlatformConfig, dependencies: {
+    gate?: PlatformWriteSafetyGate;
+    tokenProvider?: (config: PlatformConfig) => Promise<string>;
+    fetchImpl?: typeof fetch;
+  } = {}) {
     this.config = config;
     this.adAccountId = config.adAccountId;
+    this.gate = dependencies.gate ?? new PlatformWriteSafetyGate();
+    this.tokenProvider = dependencies.tokenProvider ?? getPlatformAccessToken;
+    this.fetchImpl = dependencies.fetchImpl ?? fetch;
+  }
+
+  confirmWrite(token: string, irreversiblePhrase?: string): void {
+    this.gate.confirm(token, irreversiblePhrase);
   }
 
   getAdAccountId(): string | undefined {
@@ -158,8 +173,10 @@ export class PlatformApiClient {
     body?: unknown,
     includeScope = true,
     attempt = 1,
+    writeAuthorized = false,
   ): Promise<PlatformResponse<T>> {
-    const token = await getPlatformAccessToken(this.config);
+    if (!writeAuthorized) this.gate.assertAuthorized(method, path, body);
+    const token = await this.tokenProvider(this.config);
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
@@ -169,20 +186,23 @@ export class PlatformApiClient {
       headers["X-AP-Context"] = `adAccountId=${this.requireAdAccountId()}`;
     }
 
-    const response = await fetch(url, {
+    const response = await this.fetchImpl(url, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
-    if (response.status === 429 || (response.status >= 500 && attempt < MAX_RETRIES)) {
+    const retryableRead = !isMutatingRequest(method, path)
+      && attempt < MAX_RETRIES
+      && (response.status === 429 || response.status >= 500);
+    if (retryableRead) {
       const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1);
       console.error(
         `[platform] ${method} ${path} returned ${response.status}, retrying in ${delay}ms (attempt ${attempt + 1}/${MAX_RETRIES})`
       );
       await sleep(delay);
-      return this.request<T>(method, path, url, body, includeScope, attempt + 1);
+      return this.request<T>(method, path, url, body, includeScope, attempt + 1, true);
     }
 
     if (!response.ok) {

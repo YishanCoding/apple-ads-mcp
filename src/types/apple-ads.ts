@@ -15,6 +15,8 @@ export interface Campaign {
   servingStatus: "RUNNING" | "NOT_RUNNING";
   displayStatus: "RUNNING" | "ON_HOLD" | "PAUSED" | "DELETED";
   supplySources: string[] | null;
+  biddingStrategy?: "MANUAL_CPT" | "MAX_CONVERSIONS";
+  targetCpa?: Money | null;
   adChannelType: string;
   billingEvent: string;
   paymentModel?: "LOC" | "PAYG";
@@ -214,6 +216,8 @@ export interface CampaignCreate {
   adChannelType?: string;
   status?: "ENABLED" | "PAUSED";
   billingEvent?: string;
+  biddingStrategy?: "MANUAL_CPT" | "MAX_CONVERSIONS";
+  targetCpa?: Money;
 }
 
 export interface CampaignUpdate {
@@ -222,6 +226,7 @@ export interface CampaignUpdate {
   dailyBudgetAmount?: Money;
   countriesOrRegions?: string[];
   status?: "ENABLED" | "PAUSED";
+  targetCpa?: Money;
 }
 
 export interface AdGroupCreate {

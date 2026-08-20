@@ -1,4 +1,5 @@
 import { getPlatformAccessToken } from "./auth.js";
+import { isMutatingRequest, PlatformWriteSafetyGate } from "./write-safety.js";
 const BASE_URL = "https://api.ads.apple.com/v1";
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1000;
@@ -29,9 +30,18 @@ export class PlatformApiError extends Error {
 export class PlatformApiClient {
     adAccountId;
     config;
-    constructor(config) {
+    gate;
+    tokenProvider;
+    fetchImpl;
+    constructor(config, dependencies = {}) {
         this.config = config;
         this.adAccountId = config.adAccountId;
+        this.gate = dependencies.gate ?? new PlatformWriteSafetyGate();
+        this.tokenProvider = dependencies.tokenProvider ?? getPlatformAccessToken;
+        this.fetchImpl = dependencies.fetchImpl ?? fetch;
+    }
+    confirmWrite(token, irreversiblePhrase) {
+        this.gate.confirm(token, irreversiblePhrase);
     }
     getAdAccountId() {
         return this.adAccountId;
@@ -84,8 +94,10 @@ export class PlatformApiClient {
     async query(path, queryBody) {
         return this.request("POST", `${path}/query`, `${BASE_URL}${path}/query`, queryBody);
     }
-    async request(method, path, url, body, includeScope = true, attempt = 1) {
-        const token = await getPlatformAccessToken(this.config);
+    async request(method, path, url, body, includeScope = true, attempt = 1, writeAuthorized = false) {
+        if (!writeAuthorized)
+            this.gate.assertAuthorized(method, path, body);
+        const token = await this.tokenProvider(this.config);
         const headers = {
             Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
@@ -93,17 +105,20 @@ export class PlatformApiClient {
         if (includeScope) {
             headers["X-AP-Context"] = `adAccountId=${this.requireAdAccountId()}`;
         }
-        const response = await fetch(url, {
+        const response = await this.fetchImpl(url, {
             method,
             headers,
             body: body !== undefined ? JSON.stringify(body) : undefined,
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
-        if (response.status === 429 || (response.status >= 500 && attempt < MAX_RETRIES)) {
+        const retryableRead = !isMutatingRequest(method, path)
+            && attempt < MAX_RETRIES
+            && (response.status === 429 || response.status >= 500);
+        if (retryableRead) {
             const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1);
             console.error(`[platform] ${method} ${path} returned ${response.status}, retrying in ${delay}ms (attempt ${attempt + 1}/${MAX_RETRIES})`);
             await sleep(delay);
-            return this.request(method, path, url, body, includeScope, attempt + 1);
+            return this.request(method, path, url, body, includeScope, attempt + 1, true);
         }
         if (!response.ok) {
             const text = await response.text();

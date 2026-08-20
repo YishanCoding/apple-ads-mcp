@@ -6,6 +6,16 @@ export interface PlatformConfig {
     adAccountId?: string;
 }
 /**
+ * The experimental api.ads.apple.com/v1 contract is not present in Apple's
+ * public Campaign Management documentation. Keep it off unless a private
+ * contract has been independently verified with a read-only smoke test.
+ */
+export declare function platformApiExperimentalEnabled(env?: Record<string, string | undefined>): boolean;
+export declare function platformCredentialReadiness(env?: Record<string, string | undefined>): {
+    ready: boolean;
+    missing: string[];
+};
+/**
  * Load config for the Platform API v1.
  * Uses separate env vars from the v5 API — do not share credentials.
  *

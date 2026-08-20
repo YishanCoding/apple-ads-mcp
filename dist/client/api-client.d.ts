@@ -1,4 +1,5 @@
 import type { Config } from "../config.js";
+import { PlatformWriteSafetyGate } from "../platform/write-safety.js";
 export declare class AppleAdsApiError extends Error {
     readonly status: number;
     readonly method: string;
@@ -9,7 +10,14 @@ export declare class AppleAdsApiError extends Error {
 export declare class AppleAdsClient {
     private config;
     private orgId;
-    constructor(config: Config);
+    private readonly gate;
+    private readonly tokenProvider;
+    private readonly fetchImpl;
+    constructor(config: Config, dependencies?: {
+        gate?: PlatformWriteSafetyGate;
+        tokenProvider?: (config: Config) => Promise<string>;
+        fetchImpl?: typeof fetch;
+    });
     getOrgId(): string | undefined;
     setOrgId(orgId: string): void;
     private requireOrgId;
@@ -18,6 +26,9 @@ export declare class AppleAdsClient {
     }): Promise<T>;
     post<T>(path: string, body?: unknown): Promise<T>;
     put<T>(path: string, body?: unknown): Promise<T>;
+    postBid<T>(path: string, campaignId: number, body: unknown): Promise<T>;
+    putBid<T>(path: string, campaignId: number, body: unknown): Promise<T>;
     delete<T>(path: string): Promise<T>;
+    private assertCampaignBidPolicy;
     private request;
 }

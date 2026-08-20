@@ -3,6 +3,11 @@ import { createRequire } from "module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { loadConfig } from "./config.js";
+import { platformApiExperimentalEnabled, tryLoadPlatformConfig, } from "./platform/config.js";
+import { PlatformApiClient } from "./platform/client.js";
+import { registerAllPlatformTools } from "./platform/register.js";
+import { registerPlatformCredentialStatusTool, registerPlatformWriteConfirmationTool, } from "./platform/tools/safety.js";
+import { PlatformWriteSafetyGate } from "./platform/write-safety.js";
 const require = createRequire(import.meta.url);
 const { version } = require("../package.json");
 import { AppleAdsClient } from "./client/api-client.js";
@@ -22,11 +27,26 @@ import { registerResources } from "./resources.js";
 import { registerPrompts } from "./prompts.js";
 async function main() {
     const config = loadConfig();
-    const client = new AppleAdsClient(config);
+    const writeGate = new PlatformWriteSafetyGate();
+    const client = new AppleAdsClient(config, { gate: writeGate });
     const server = new McpServer({
         name: "apple-ads",
         version,
     });
+    // The experimental Platform v1 contract is not in Apple's public Campaign
+    // API docs. Keep its readiness observable, but never register it implicitly.
+    registerPlatformCredentialStatusTool(server);
+    registerPlatformWriteConfirmationTool(server, writeGate);
+    const platformConfig = tryLoadPlatformConfig();
+    if (platformApiExperimentalEnabled() && platformConfig) {
+        registerAllPlatformTools(server, new PlatformApiClient(platformConfig, { gate: writeGate }));
+    }
+    else if (!platformApiExperimentalEnabled()) {
+        console.error("[apple-ads-mcp] Experimental Platform v1 disabled: set PLATFORM_API_EXPERIMENTAL_ENABLED=true only after contract verification");
+    }
+    else {
+        console.error("[apple-ads-mcp] Experimental Platform v1 disabled: credential readiness check failed");
+    }
     // Register resources (static/slow-changing data)
     registerResources(server, client);
     // Register prompts (workflow templates)

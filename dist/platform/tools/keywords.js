@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { handlePlatformError, formatMoney, buildPlatformQuery } from "../utils.js";
+import { assertKeywordBidAllowed } from "../write-safety.js";
 export function registerPlatformKeywordTools(server, client) {
     // --- List / Query ---
     server.registerTool("platform_list_keywords", {
@@ -73,19 +74,24 @@ export function registerPlatformKeywordTools(server, client) {
         title: "Add Keywords (Platform API)",
         description: `Add one or more targeting keywords to an ad group. Match types: EXACT (precise) or BROAD (synonyms/related). Provide a bid for manual-bid campaigns.
 
-⚠️ MAX_CONVERSIONS anchor ad groups: set bidAmount to "0" — the algorithm controls bidding and real bids are ignored/rejected.`,
+MAX_CONVERSIONS campaigns must omit bidAmount; any keyword bid fails closed.`,
         inputSchema: {
             adGroupId: z.number().describe("Ad group ID"),
             keywords: z.array(z.object({
                 text: z.string().describe("Keyword text (e.g. 'photo editor')"),
                 matchType: z.enum(["BROAD", "EXACT"]).describe("EXACT or BROAD"),
-                bidAmount: z.string().optional().describe("Max CPC bid (e.g. '1.00'; '0' for MAX_CONVERSIONS anchor groups)"),
+                bidAmount: z.string().optional().describe("Max CPC bid for MANUAL_CPT Search Results only; omit for MAX_CONVERSIONS"),
             })).describe("Keywords to add"),
             currency: z.string().optional().describe("Currency (default USD)"),
         },
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     }, async ({ adGroupId, keywords, currency }) => {
         try {
+            if (keywords.some((keyword) => keyword.bidAmount !== undefined)) {
+                const adGroup = await client.get(`/adgroups/${adGroupId}`);
+                const campaign = await client.get(`/campaigns/${adGroup.result.campaignId}`);
+                assertKeywordBidAllowed(campaign.result);
+            }
             const body = {
                 adGroupId,
                 keywords: keywords.map((k) => ({
@@ -120,6 +126,11 @@ export function registerPlatformKeywordTools(server, client) {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     }, async ({ keywordId, bidAmount, currency, status }) => {
         try {
+            if (bidAmount !== undefined) {
+                const keyword = await client.get(`/keywords/${keywordId}`);
+                const campaign = await client.get(`/campaigns/${keyword.result.campaignId}`);
+                assertKeywordBidAllowed(campaign.result);
+            }
             const body = {};
             if (bidAmount)
                 body.bidAmount = { amount: bidAmount, currency: currency ?? "USD" };
@@ -150,6 +161,10 @@ export function registerPlatformKeywordTools(server, client) {
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     }, async ({ keywordId }) => {
         try {
+            const existing = await client.get(`/keywords/${keywordId}`);
+            if (existing.result.status !== "PAUSED") {
+                throw new Error("Keyword must be PAUSED before irreversible deletion.");
+            }
             await client.delete(`/keywords/${keywordId}`);
             return {
                 content: [{ type: "text", text: `Deleted keyword ${keywordId}.` }],

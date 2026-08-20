@@ -229,7 +229,7 @@ export function registerKeywordTools(server, client) {
                     update.bidAmount = { amount: kw.bidAmount, currency: cur };
                 return update;
             });
-            const resp = await client.put(`/campaigns/${campaignId}/adgroups/${adGroupId}/targetingkeywords/bulk`, body);
+            const resp = await client.putBid(`/campaigns/${campaignId}/adgroups/${adGroupId}/targetingkeywords/bulk`, campaignId, body);
             const summaries = resp.data.map((kw) => `"${kw.text}" — Status: ${kw.status}, Bid: ${formatMoney(kw.bidAmount)}`);
             return {
                 content: [
@@ -270,7 +270,7 @@ Match types: EXACT matches the exact query only (higher relevance, lower volume)
                 matchType: kw.matchType,
                 bidAmount: { amount: kw.bidAmount, currency: cur },
             }));
-            const resp = await client.post(`/campaigns/${campaignId}/adgroups/${adGroupId}/targetingkeywords/bulk`, body);
+            const resp = await client.postBid(`/campaigns/${campaignId}/adgroups/${adGroupId}/targetingkeywords/bulk`, campaignId, body);
             return {
                 content: [
                     { type: "text", text: `Added ${resp.data.length} keywords to ad group ${adGroupId}.` },

@@ -1,4 +1,5 @@
 import type { PlatformConfig } from "./config.js";
+import { PlatformWriteSafetyGate } from "./write-safety.js";
 export declare class PlatformApiError extends Error {
     readonly status: number;
     readonly method: string;
@@ -38,7 +39,15 @@ export interface QueryBody {
 export declare class PlatformApiClient {
     private adAccountId;
     private readonly config;
-    constructor(config: PlatformConfig);
+    private readonly gate;
+    private readonly tokenProvider;
+    private readonly fetchImpl;
+    constructor(config: PlatformConfig, dependencies?: {
+        gate?: PlatformWriteSafetyGate;
+        tokenProvider?: (config: PlatformConfig) => Promise<string>;
+        fetchImpl?: typeof fetch;
+    });
+    confirmWrite(token: string, irreversiblePhrase?: string): void;
     getAdAccountId(): string | undefined;
     setAdAccountId(adAccountId: string): void;
     private requireAdAccountId;

@@ -73,12 +73,12 @@ export function registerPlatformAdTools(server, client) {
         title: "Create Ad (Platform API)",
         description: `Create a new ad within an ad group. Requires a creativeId — use platform_list_creatives to find creatives, or platform_create_creative to make one.
 
-Each ad group can have multiple ads with different creatives for A/B testing; Apple optimizes delivery toward the best performer. Default: status=ENABLED.`,
+Each ad group can have multiple ads with different creatives for A/B testing. Safe default: status=PAUSED.`,
         inputSchema: {
             adGroupId: z.number().describe("Ad group ID"),
             name: z.string().optional().describe("Ad name (auto-generated if omitted)"),
             creativeId: z.number().describe("Creative ID (use platform_list_creatives to find)"),
-            status: z.enum(["ENABLED", "PAUSED"]).optional().describe("Initial status (default ENABLED)"),
+            status: z.enum(["ENABLED", "PAUSED"]).optional().describe("Initial status (safe default PAUSED)"),
         },
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     }, async ({ adGroupId, name, creativeId, status }) => {
@@ -86,7 +86,7 @@ Each ad group can have multiple ads with different creatives for A/B testing; Ap
             const body = {
                 adGroupId,
                 creativeId,
-                status: status ?? "ENABLED",
+                status: status ?? "PAUSED",
             };
             if (name)
                 body.name = name;
@@ -144,6 +144,10 @@ Each ad group can have multiple ads with different creatives for A/B testing; Ap
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     }, async ({ adId }) => {
         try {
+            const existing = await client.get(`/ads/${adId}`);
+            if (existing.result.status !== "PAUSED") {
+                throw new Error("Ad must be PAUSED before irreversible deletion.");
+            }
             await client.delete(`/ads/${adId}`);
             return {
                 content: [{ type: "text", text: `Deleted ad ${adId}.` }],

@@ -286,8 +286,9 @@ export function registerKeywordTools(server: McpServer, client: AppleAdsClient) 
           return update;
         });
 
-        const resp = await client.put<ApiListResponse<Keyword>>(
+        const resp = await client.putBid<ApiListResponse<Keyword>>(
           `/campaigns/${campaignId}/adgroups/${adGroupId}/targetingkeywords/bulk`,
+          campaignId,
           body
         );
 
@@ -341,8 +342,9 @@ Match types: EXACT matches the exact query only (higher relevance, lower volume)
           bidAmount: { amount: kw.bidAmount, currency: cur },
         }));
 
-        const resp = await client.post<ApiListResponse<Keyword>>(
+        const resp = await client.postBid<ApiListResponse<Keyword>>(
           `/campaigns/${campaignId}/adgroups/${adGroupId}/targetingkeywords/bulk`,
+          campaignId,
           body
         );
 

@@ -83,7 +83,7 @@ export function registerAdGroupTools(server: McpServer, client: AppleAdsClient) 
       title: "Create Ad Group",
       description: `Create a new ad group within a campaign. After creation, add targeting keywords (add_targeting_keywords) to start matching search queries. Optionally create ads with custom creatives (create_ad).
 
-Defaults: status=ENABLED, pricingModel=CPC, startTime=today. The defaultBidAmount is used for keywords that don't have an individual bid. Set cpaGoal to enable Apple's cost-per-acquisition optimization.`,
+Defaults: status=PAUSED, pricingModel=CPC, startTime=today. The defaultBidAmount is used for keywords that don't have an individual bid. Set cpaGoal to enable Apple's cost-per-acquisition optimization.`,
       inputSchema: {
         campaignId: z.number().describe("The campaign ID"),
         name: z.string().describe("Ad group name"),
@@ -92,7 +92,7 @@ Defaults: status=ENABLED, pricingModel=CPC, startTime=today. The defaultBidAmoun
         cpaGoal: z.string().optional().describe("CPA goal — enables Apple's CPA optimization algorithm"),
         startTime: z.string().optional().describe("Start time (YYYY-MM-DD, default today)"),
         endTime: z.string().optional().describe("End time (YYYY-MM-DD)"),
-        status: z.enum(["ENABLED", "PAUSED"]).optional().describe("Initial status (default 'ENABLED')"),
+        status: z.enum(["ENABLED", "PAUSED"]).optional().describe("Initial status (safe default 'PAUSED')"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
@@ -106,13 +106,15 @@ Defaults: status=ENABLED, pricingModel=CPC, startTime=today. The defaultBidAmoun
           name,
           defaultBidAmount: { amount: defaultBidAmount, currency: cur },
           pricingModel: "CPC",
-          status: status ?? "ENABLED",
+          status: status ?? "PAUSED",
           startTime: toISO8601(startTime ?? new Date().toISOString().split("T")[0]!),
         };
         if (cpaGoal) body.cpaGoal = { amount: cpaGoal, currency: cur };
         if (endTime) body.endTime = toISO8601(endTime);
 
-        const resp = await client.post<ApiResponse<AdGroup>>(`/campaigns/${campaignId}/adgroups`, body);
+        const resp = defaultBidAmount
+          ? await client.postBid<ApiResponse<AdGroup>>(`/campaigns/${campaignId}/adgroups`, campaignId, body)
+          : await client.post<ApiResponse<AdGroup>>(`/campaigns/${campaignId}/adgroups`, body);
         return {
           content: [
             { type: "text", text: `Created ad group "${resp.data.name}" (ID: ${resp.data.id}) in campaign ${campaignId}. Next: add_targeting_keywords` },
@@ -158,7 +160,9 @@ Defaults: status=ENABLED, pricingModel=CPC, startTime=today. The defaultBidAmoun
           return { content: [{ type: "text", text: "No changes specified." }] };
         }
 
-        const resp = await client.put<ApiResponse<AdGroup>>(`/campaigns/${campaignId}/adgroups/${adGroupId}`, body);
+        const resp = defaultBidAmount
+          ? await client.putBid<ApiResponse<AdGroup>>(`/campaigns/${campaignId}/adgroups/${adGroupId}`, campaignId, body)
+          : await client.put<ApiResponse<AdGroup>>(`/campaigns/${campaignId}/adgroups/${adGroupId}`, body);
         return {
           content: [
             { type: "text", text: `Updated ad group "${resp.data.name}" (ID: ${resp.data.id})` },
@@ -184,6 +188,10 @@ Defaults: status=ENABLED, pricingModel=CPC, startTime=today. The defaultBidAmoun
     },
     async ({ campaignId, adGroupId }) => {
       try {
+        const existing = await client.get<ApiResponse<AdGroup>>(`/campaigns/${campaignId}/adgroups/${adGroupId}`);
+        if (existing.data.status !== "PAUSED") {
+          throw new Error("Ad group must be PAUSED before irreversible deletion.");
+        }
         await client.delete<unknown>(`/campaigns/${campaignId}/adgroups/${adGroupId}`);
         return {
           content: [{ type: "text", text: `Deleted ad group ${adGroupId} from campaign ${campaignId}.` }],
