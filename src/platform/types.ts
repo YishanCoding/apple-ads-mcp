@@ -140,12 +140,30 @@ export interface PlatformGeoLocation {
 
 // AdAccount
 export interface PlatformAdAccount {
-  id: string;
+  id: number | string;
   name: string;
-  currency: string;
-  timezone: string;
-  paymentModel: string;
-  status: string;
+  orgId?: number | string;
+  currency?: string;
+  timezone?: string;
+  paymentModel?: string;
+  status?: string;
+  systemStatus?: string;
+  systemStatusReasons?: string[];
+  productFeatures?: string[];
+}
+
+export interface PlatformMe {
+  userId: number | string;
+  orgId: number | string;
+}
+
+export interface PlatformAcl {
+  adAccount: PlatformAdAccount;
+  roles: string[];
+}
+
+export interface PlatformAcls {
+  acls: PlatformAcl[];
 }
 
 // OrgMe

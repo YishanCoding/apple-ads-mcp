@@ -13,6 +13,7 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const NO_SCOPE_PREFIXES = [
   "/org/me",
   "/me",
+  "/acls",
   "/ad-accounts",
   "/advertiser-resources",
 ];
@@ -126,8 +127,26 @@ export class PlatformApiClient {
     return this.request<T>("GET", path, url.toString(), undefined, false);
   }
 
+  /** GET an ad-account-scoped resource using an explicit account ID. */
+  async getAccount<T>(path: string, adAccountId: string): Promise<PlatformResponse<T>> {
+    return this.request<T>(
+      "GET",
+      path,
+      `${BASE_URL}${path}`,
+      undefined,
+      true,
+      1,
+      adAccountId,
+    );
+  }
+
   async post<T>(path: string, body?: unknown): Promise<PlatformResponse<T>> {
     return this.request<T>("POST", path, `${BASE_URL}${path}`, body);
+  }
+
+  /** POST an organization-level resource without an ad-account scope header. */
+  async postOrg<T>(path: string, body?: unknown): Promise<PlatformResponse<T>> {
+    return this.request<T>("POST", path, `${BASE_URL}${path}`, body, false);
   }
 
   async put<T>(path: string, body?: unknown): Promise<PlatformResponse<T>> {
@@ -158,6 +177,7 @@ export class PlatformApiClient {
     body?: unknown,
     includeScope = true,
     attempt = 1,
+    scopedAdAccountId?: string,
   ): Promise<PlatformResponse<T>> {
     const token = await getPlatformAccessToken(this.config);
     const headers: Record<string, string> = {
@@ -166,7 +186,7 @@ export class PlatformApiClient {
     };
 
     if (includeScope) {
-      headers["X-AP-Context"] = `adAccountId=${this.requireAdAccountId()}`;
+      headers["X-AP-Context"] = `adAccountId=${scopedAdAccountId ?? this.requireAdAccountId()}`;
     }
 
     const response = await fetch(url, {
@@ -182,7 +202,7 @@ export class PlatformApiClient {
         `[platform] ${method} ${path} returned ${response.status}, retrying in ${delay}ms (attempt ${attempt + 1}/${MAX_RETRIES})`
       );
       await sleep(delay);
-      return this.request<T>(method, path, url, body, includeScope, attempt + 1);
+      return this.request<T>(method, path, url, body, includeScope, attempt + 1, scopedAdAccountId);
     }
 
     if (!response.ok) {

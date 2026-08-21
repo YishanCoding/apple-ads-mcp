@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { PlatformApiClient } from "../client.js";
-import type { PlatformAdAccount, PlatformOrgMe } from "../types.js";
+import type { PlatformAcl, PlatformAdAccount, PlatformAcls, PlatformMe } from "../types.js";
 import { handlePlatformError } from "../utils.js";
 import { savePlatformState } from "../state.js";
 
@@ -11,24 +11,15 @@ export function registerPlatformAccountTools(server: McpServer, client: Platform
     "platform_get_me",
     {
       title: "Get Current User (Platform API)",
-      description: "Get the current user's organization details: org ID, name, currency, timezone, payment model, and roles. This is the entry point for Platform API — use it to discover your orgId, then list ad accounts.",
+      description: "Get the current user's userId and orgId. Use platform_list_ad_accounts next to discover accessible ad accounts.",
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async () => {
       try {
-        const resp = await client.getOrg<PlatformOrgMe>("/org/me");
+        const resp = await client.getOrg<PlatformMe>("/me");
         const me = resp.result;
-        const text = [
-          `Organization: ${me.orgName} (ID: ${me.orgId})`,
-          `Currency: ${me.currency}`,
-          `Timezone: ${me.timezone}`,
-          `Payment Model: ${me.paymentModel}`,
-          `Roles: ${me.roleNames.join(", ")}`,
-          me.parentOrgId ? `Parent Org: ${me.parentOrgId}` : null,
-        ]
-          .filter(Boolean)
-          .join("\n");
+        const text = `Current user ID: ${me.userId}\nOrganization ID: ${me.orgId}`;
         return {
           content: [
             { type: "text", text },
@@ -71,7 +62,7 @@ export function registerPlatformAccountTools(server: McpServer, client: Platform
     "platform_list_ad_accounts",
     {
       title: "List Ad Accounts (Platform API)",
-      description: "List all ad accounts under the current organization. Ad accounts are the Platform API's scoping unit (X-AP-Context: adAccountId=...). Use platform_set_ad_account to select one for subsequent calls.",
+      description: "List every ad account and role accessible to the current API user. Use platform_set_ad_account to select an account for subsequent calls.",
       inputSchema: {
         limit: z.number().optional().describe("Max results (default 50)"),
         offset: z.number().optional().describe("Pagination offset"),
@@ -80,19 +71,18 @@ export function registerPlatformAccountTools(server: McpServer, client: Platform
     },
     async ({ limit, offset }) => {
       try {
-        const resp = await client.query<PlatformAdAccount>("/ad-accounts", {
-          pagination: { offset: offset ?? 0, pageSize: limit ?? 50, fetchTotalCount: true },
-        });
-        const accounts = Array.isArray(resp.result) ? resp.result : [resp.result];
+        const resp = await client.getOrg<PlatformAcls>("/acls");
+        const acls: PlatformAcl[] = resp.result?.acls ?? [];
+        const accounts = acls.map((acl) => acl.adAccount);
         const text = [
-          `Found ${accounts.length} ad account(s):`,
+          `Found ${accounts.length} accessible ad account(s):`,
           "",
-          ...accounts.map((a, i) => `--- Ad Account ${i + 1} ---\n${formatAdAccount(a)}`),
+          ...accounts.slice(offset ?? 0, (offset ?? 0) + (limit ?? 50)).map((a, i) => `--- Ad Account ${(offset ?? 0) + i + 1} ---\n${formatAdAccount(a)}`),
         ].join("\n");
         return {
           content: [
             { type: "text", text },
-            { type: "text", text: JSON.stringify(accounts, null, 2) },
+            { type: "text", text: JSON.stringify({ accounts: accounts.slice(offset ?? 0, (offset ?? 0) + (limit ?? 50)), roles: acls, totalCount: accounts.length }, null, 2) },
           ],
         };
       } catch (err) {
@@ -119,7 +109,7 @@ export function registerPlatformAccountTools(server: McpServer, client: Platform
             content: [{ type: "text", text: "No ad account selected. Use platform_set_ad_account to select one." }],
           };
         }
-        const resp = await client.getOrg<PlatformAdAccount>(`/ad-accounts/${id}`);
+        const resp = await client.getAccount<PlatformAdAccount>(`/ad-accounts/${id}`, id);
         return {
           content: [
             { type: "text", text: formatAdAccount(resp.result) },
@@ -175,7 +165,7 @@ export function registerPlatformAccountTools(server: McpServer, client: Platform
         if (currency) body.currency = currency;
         if (timezone) body.timezone = timezone;
         if (paymentModel) body.paymentModel = paymentModel;
-        const resp = await client.post<PlatformAdAccount>("/ad-accounts", body);
+        const resp = await client.postOrg<PlatformAdAccount>("/ad-accounts", body);
         return {
           content: [
             { type: "text", text: `Created ad account "${resp.result.name}" (ID: ${resp.result.id}). Use platform_set_ad_account to select it.` },
@@ -192,9 +182,9 @@ export function registerPlatformAccountTools(server: McpServer, client: Platform
 function formatAdAccount(a: PlatformAdAccount): string {
   return [
     `Ad Account: ${a.name} (ID: ${a.id})`,
-    `Currency: ${a.currency}`,
-    `Timezone: ${a.timezone}`,
-    `Payment Model: ${a.paymentModel}`,
-    `Status: ${a.status}`,
-  ].join("\n");
+    a.currency ? `Currency: ${a.currency}` : null,
+    a.timezone ? `Timezone: ${a.timezone}` : null,
+    a.paymentModel ? `Payment Model: ${a.paymentModel}` : null,
+    `Status: ${a.systemStatus ?? a.status ?? "UNKNOWN"}`,
+  ].filter((line): line is string => line !== null).join("\n");
 }

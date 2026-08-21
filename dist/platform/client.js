@@ -10,6 +10,7 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const NO_SCOPE_PREFIXES = [
     "/org/me",
     "/me",
+    "/acls",
     "/ad-accounts",
     "/advertiser-resources",
 ];
@@ -71,8 +72,16 @@ export class PlatformApiClient {
         }
         return this.request("GET", path, url.toString(), undefined, false);
     }
+    /** GET an ad-account-scoped resource using an explicit account ID. */
+    async getAccount(path, adAccountId) {
+        return this.request("GET", path, `${BASE_URL}${path}`, undefined, true, 1, adAccountId);
+    }
     async post(path, body) {
         return this.request("POST", path, `${BASE_URL}${path}`, body);
+    }
+    /** POST an organization-level resource without an ad-account scope header. */
+    async postOrg(path, body) {
+        return this.request("POST", path, `${BASE_URL}${path}`, body, false);
     }
     async put(path, body) {
         return this.request("PUT", path, `${BASE_URL}${path}`, body);
@@ -84,14 +93,14 @@ export class PlatformApiClient {
     async query(path, queryBody) {
         return this.request("POST", `${path}/query`, `${BASE_URL}${path}/query`, queryBody);
     }
-    async request(method, path, url, body, includeScope = true, attempt = 1) {
+    async request(method, path, url, body, includeScope = true, attempt = 1, scopedAdAccountId) {
         const token = await getPlatformAccessToken(this.config);
         const headers = {
             Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
         };
         if (includeScope) {
-            headers["X-AP-Context"] = `adAccountId=${this.requireAdAccountId()}`;
+            headers["X-AP-Context"] = `adAccountId=${scopedAdAccountId ?? this.requireAdAccountId()}`;
         }
         const response = await fetch(url, {
             method,
@@ -103,7 +112,7 @@ export class PlatformApiClient {
             const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1);
             console.error(`[platform] ${method} ${path} returned ${response.status}, retrying in ${delay}ms (attempt ${attempt + 1}/${MAX_RETRIES})`);
             await sleep(delay);
-            return this.request(method, path, url, body, includeScope, attempt + 1);
+            return this.request(method, path, url, body, includeScope, attempt + 1, scopedAdAccountId);
         }
         if (!response.ok) {
             const text = await response.text();

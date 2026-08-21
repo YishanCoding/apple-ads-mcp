@@ -50,7 +50,11 @@ export declare class PlatformApiClient {
     get<T>(path: string, params?: Record<string, string>): Promise<PlatformResponse<T>>;
     /** GET that always skips the X-AP-Context header — for org-scoped endpoints. */
     getOrg<T>(path: string, params?: Record<string, string>): Promise<PlatformResponse<T>>;
+    /** GET an ad-account-scoped resource using an explicit account ID. */
+    getAccount<T>(path: string, adAccountId: string): Promise<PlatformResponse<T>>;
     post<T>(path: string, body?: unknown): Promise<PlatformResponse<T>>;
+    /** POST an organization-level resource without an ad-account scope header. */
+    postOrg<T>(path: string, body?: unknown): Promise<PlatformResponse<T>>;
     put<T>(path: string, body?: unknown): Promise<PlatformResponse<T>>;
     delete<T>(path: string): Promise<PlatformResponse<T>>;
     /** POSTs to `${path}/query` with the given query body (filters/sorting/pagination). */
